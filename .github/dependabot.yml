@@ -8,3 +8,11 @@ updates:
     open-pull-requests-limit: 10
     target-branch: main
     versioning-strategy: increase
+    groups:
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/ui"
+          - "@vitest/coverage-v8"
+      dev-dependencies:
+        dependency-type: development
