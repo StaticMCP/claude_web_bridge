@@ -33,8 +33,9 @@ jobs:
       run: npm test
 
   # Merge a Dependabot PR after every build-and-test leg passes. The merge is
-  # limited to the commit that CI tested, so a later push cannot slip in. It
-  # skips the PR when anyone other than Dependabot made the latest push.
+  # limited to the commit that CI tested, and only when main has not moved
+  # since CI ran, so an untested combination cannot land. It skips the PR
+  # when anyone other than Dependabot made the latest push.
   dependabot-automerge:
     needs: build-and-test
     if: >-
@@ -57,9 +58,15 @@ jobs:
     - name: Squash-merge the tested commit
       run: |
         echo "Dependabot update type: ${UPDATE_TYPE}"
+        main_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+        if [ "$main_sha" != "$BASE_SHA" ]; then
+          echo "::notice::main moved from ${BASE_SHA} to ${main_sha} after CI ran. Skip the merge, so that an untested combination cannot land."
+          exit 0
+        fi
         gh pr merge "$PR_URL" --squash --match-head-commit "$HEAD_SHA"
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
         UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
