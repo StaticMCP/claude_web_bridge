@@ -31,3 +31,46 @@ jobs:
 
     - name: Run tests
       run: npm test
+
+  # Merge a Dependabot PR after every build-and-test leg passes. The merge is
+  # limited to the commit that CI tested, and only when main has not moved
+  # since CI ran, so an untested combination cannot land. It skips the PR
+  # when anyone other than Dependabot made the latest push.
+  dependabot-automerge:
+    needs: build-and-test
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'StaticMCP/claude_web_bridge' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.triggering_actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    # One merge job at a time, so that the next job sees the new main and skips.
+    concurrency:
+      group: dependabot-automerge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+    - name: Fetch Dependabot metadata
+      id: metadata
+      uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Squash-merge the tested commit
+      run: |
+        echo "Dependabot update type: ${UPDATE_TYPE}"
+        main_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+        if [ "$main_sha" != "$BASE_SHA" ]; then
+          echo "::error::main moved from ${BASE_SHA} to ${main_sha} after CI ran, so this PR was not merged. Comment '@dependabot rebase' on the PR: Dependabot then rebases it, CI runs again, and this job merges it."
+          exit 1
+        fi
+        gh pr merge "$PR_URL" --squash --match-head-commit "$HEAD_SHA"
+      env:
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
