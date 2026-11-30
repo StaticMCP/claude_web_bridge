@@ -30,6 +30,11 @@ export declare function pathExists(filePath: string): Promise<boolean>;
 export declare function joinPath(basePath: string, ...segments: string[]): string;
 export declare function loadManifest(sourcePath: string): Promise<McpManifest>;
 export declare function discoverTools(sourcePath: string, isRemoteUrl: boolean): Promise<StaticTool[]>;
+/**
+ * Resolve the tools for a source. When the manifest lists tools (remote or
+ * local `mcp.json`), prefer those; otherwise fall back to directory discovery.
+ */
+export declare function resolveTools(sourcePath: string, isRemoteUrl: boolean, manifest: McpManifest): Promise<StaticTool[]>;
 export declare function discoverToolsFromManifest(manifest: McpManifest): Promise<StaticTool[]>;
 export declare function discoverResourcesFromManifest(manifest: McpManifest): Promise<StaticResource[]>;
 export declare function discoverResources(sourcePath: string, isRemoteUrl: boolean): Promise<StaticResource[]>;
