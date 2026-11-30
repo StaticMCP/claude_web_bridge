@@ -29,6 +29,10 @@ function logInfo(message: string) {
   }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export interface McpManifest {
   name: string;
   version: string;
@@ -141,18 +145,30 @@ export async function discoverTools(sourcePath: string, isRemoteUrl: boolean): P
     for (const toolName of toolDirs) {
       const validName = toolName.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 64);
       
-      let inputSchema = { type: 'object', properties: {} };
+      let rawSchema: any = { type: 'object', properties: {} };
       try {
         const schemaPath = joinPath(toolsDir, toolName, '_schema.json');
         const schemaContent = await readFile(schemaPath);
         const schema = JSON.parse(schemaContent);
-        inputSchema = schema.inputSchema || inputSchema;
+        if (isPlainObject(schema)) {
+          if (isPlainObject(schema.inputSchema)) {
+            // Schema nested under `inputSchema`.
+            rawSchema = schema.inputSchema;
+          } else if (
+            Object.prototype.hasOwnProperty.call(schema, 'properties') ||
+            schema.type === 'object'
+          ) {
+            // Schema at the root of `_schema.json`.
+            rawSchema = schema;
+          }
+        }
       } catch {}
 
       tools.push({
         name: validName,
         description: `StaticMCP tool: ${toolName}`,
-        inputSchema
+        // Convert raw JSON Schema into a Zod raw shape; registerTool rejects raw JSON Schema.
+        inputSchema: SchemaConverter.jsonSchemaToMcpInputSchema(rawSchema)
       });
     }
     
@@ -162,12 +178,23 @@ export async function discoverTools(sourcePath: string, isRemoteUrl: boolean): P
   }
 }
 
+/**
+ * Resolve the tools for a source. When the manifest lists tools (remote or
+ * local `mcp.json`), prefer those; otherwise fall back to directory discovery.
+ */
+export async function resolveTools(sourcePath: string, isRemoteUrl: boolean, manifest: McpManifest): Promise<StaticTool[]> {
+  if (manifest && Array.isArray(manifest.tools) && manifest.tools.length > 0) {
+    return discoverToolsFromManifest(manifest);
+  }
+  return discoverTools(sourcePath, isRemoteUrl);
+}
+
 export async function discoverToolsFromManifest(manifest: McpManifest): Promise<StaticTool[]> {
   if (!manifest.tools || !Array.isArray(manifest.tools)) return [];
   
   const tools: StaticTool[] = [];
   for (const toolInfo of manifest.tools) {
-    if (typeof toolInfo === 'object' && toolInfo.name) {
+    if (typeof toolInfo === 'object' && toolInfo !== null && toolInfo.name) {
       const validName = toolInfo.name.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 64);
       
       const tool = {
@@ -336,23 +363,35 @@ export async function createServer(sourcePath: string, isRemoteUrl: boolean): Pr
     }
   );
 
-  const tools = isRemoteUrl 
-    ? await discoverToolsFromManifest(manifest)
-    : await discoverTools(sourcePath, isRemoteUrl);
+  const tools = await resolveTools(sourcePath, isRemoteUrl, manifest);
 
+  const registeredToolNames = new Set<string>();
   for (const tool of tools) {
-    server.registerTool(
-      tool.name,
-      {
-        title: tool.description || `StaticMCP tool: ${tool.name}`,
-        description: tool.description || `StaticMCP tool: ${tool.name}`,
-        inputSchema: tool.inputSchema || {}
-      },
-      async (arguments_: any) => {
-        const result = await executeStaticTool(sourcePath, tool.name, arguments_);
-        return result;
-      }
-    );
+    // Two distinct tool names can sanitize to the same name (e.g. `get.user`
+    // and `get_user`); registering the second would throw. Skip it.
+    const name = sanitizeToolName(tool.name);
+    if (registeredToolNames.has(name)) {
+      logWarn(`Skipping tool "${tool.name}": sanitized name "${name}" is already registered`);
+      continue;
+    }
+    try {
+      server.registerTool(
+        name,
+        {
+          title: tool.description || `StaticMCP tool: ${name}`,
+          description: tool.description || `StaticMCP tool: ${name}`,
+          inputSchema: tool.inputSchema || {}
+        },
+        async (arguments_: any) => {
+          const result = await executeStaticTool(sourcePath, tool.name, arguments_);
+          return result;
+        }
+      );
+      registeredToolNames.add(name);
+    } catch (error) {
+      // One bad tool must not take the whole server down; log and skip it.
+      logError(`Failed to register tool "${tool.name}":`, error);
+    }
   }
 
   const resources = isRemoteUrl
@@ -556,7 +595,7 @@ export async function startServer(config: BridgeConfig): Promise<{ app: express.
     
     const sourcePath = config.isRemoteUrl ? config.staticSourcePath! : path.resolve(config.staticSourcePath!);
     const manifest = await loadManifest(sourcePath);
-    const tools = await discoverTools(sourcePath, config.isRemoteUrl);
+    const tools = await resolveTools(sourcePath, config.isRemoteUrl, manifest);
     const resources = await discoverResources(sourcePath, config.isRemoteUrl);
     
     logInfo(`StaticMCP Bridge server starting on port ${config.port}`);

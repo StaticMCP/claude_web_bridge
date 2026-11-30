@@ -1,0 +1,35 @@
+{
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+    "name": "fixture",
+    "version": "1.0.0"
+  },
+  "capabilities": {
+    "tools": [
+      {
+        "name": "greet",
+        "description": "Greet someone by name",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" }
+          },
+          "required": ["name"]
+        }
+      },
+      {
+        "name": "add",
+        "description": "Add two integers",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "a": { "type": "integer" },
+            "b": { "type": "integer" }
+          },
+          "required": ["a", "b"]
+        }
+      }
+    ],
+    "resources": []
+  }
+}
